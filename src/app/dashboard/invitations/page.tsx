@@ -1,8 +1,14 @@
 
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
-import InvitationsClient from "@/components/dashboard/InvitationsClient";
+
+import { getActiveWorkspaceMembership } from
+  "@/lib/organization/active-workspace";
+
+import InvitationsClient from
+  "@/components/dashboard/InvitationsClient";
 
 export const instant = false;
 
@@ -11,17 +17,16 @@ export default async function InvitationsPage() {
     headers: await headers(),
   });
 
-  if (!session) return null;
+  if (!session) {
+    redirect("/login");
+  }
 
-  const membership = await prisma.membership.findFirst({
-    where: { userId: session.user.id },
-    select: {
-      organizationId: true,
-      role: true,
-    },
-  });
+  const membership =
+    await getActiveWorkspaceMembership(session.user.id);
 
-  if (!membership) return null;
+  if (!membership) {
+    redirect("/login");
+  }
 
   return (
     <InvitationsClient
