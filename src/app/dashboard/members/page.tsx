@@ -1,37 +1,36 @@
+
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+
+import { getActiveWorkspaceMembership } from
+  "@/lib/organization/active-workspace";
+
 import MembersClient from "@/components/dashboard/MembersClient";
 
 export const instant = false;
 
 export default async function MembersPage() {
-    const session = await auth.api.getSession({
-        headers: await headers(),
-    });
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
 
-    if (!session) {
-        return null;
-    }
+  if (!session) {
+    redirect("/login");
+  }
 
-    const membership = await prisma.membership.findFirst({
-        where: {
-            userId: session.user.id,
-        },
-        select: {
-            organizationId: true,
-            role: true,
-        },
-    });
+  const membership =
+    await getActiveWorkspaceMembership(session.user.id);
 
-    if (!membership) {
-        return null;
-    }
+  if (!membership) {
+    redirect("/login");
+  }
 
-    return (
-        <MembersClient
-            organizationId={membership.organizationId}
-            currentRole={membership.role}
-        />
-    );
+  return (
+    <MembersClient
+      organizationId={membership.organizationId}
+      currentRole={membership.role}
+    />
+  );
 }

@@ -3,9 +3,12 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 
-import SubscriptionClient from "@/components/dashboard/SubscriptionClient";
+import { getActiveWorkspaceMembership } from
+  "@/lib/organization/active-workspace";
+
+import SubscriptionClient from
+  "@/components/dashboard/SubscriptionClient";
 
 export const instant = false;
 
@@ -18,20 +21,11 @@ export default async function SubscriptionPage() {
     redirect("/login");
   }
 
-  // Follow the existing dashboard's organization selection
-  // until active-workspace switching is implemented.
-  const membership = await prisma.membership.findFirst({
-    where: {
-      userId: session.user.id,
-    },
-    select: {
-      organizationId: true,
-      role: true,
-    },
-  });
+  const membership =
+    await getActiveWorkspaceMembership(session.user.id);
 
   if (!membership) {
-    redirect("/dashboard");
+    redirect("/login");
   }
 
   return (
