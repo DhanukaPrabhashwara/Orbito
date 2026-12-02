@@ -1,0 +1,202 @@
+
+import { NextResponse } from "next/server";
+
+import {
+  requireOrganizationPermission,
+  OrganizationAccessError,
+} from "@/lib/organization/service";
+
+import { prisma } from "@/lib/prisma";
+import { getPlanLimits } from "@/lib/subscriptions/plans";
+
+type RouteContext = {
+  params: Promise<{
+    organizationId: string;
+  }>;
+};
+
+// GET: Retrieve subscription and resource usage
+// for an organization.
+export async function GET(
+  _request: Request,
+  { params }: RouteContext
+) {
+  try {
+    const { organizationId } = await params;
+
+    // Verify access to this organization.
+    const context = await requireOrganizationPermission(
+      organizationId,
+      "VIEW_ORGANIZATION"
+    );
+
+    const orgId = context.organization.id;
+
+    // Fetch subscription and resource usage.
+    const [
+      subscription,
+      currentMembers,
+      pendingInvitations,
+      projects,
+    ] = await Promise.all([
+      prisma.organizationSubscription.findUnique({
+        where: {
+          organizationId: orgId,
+        },
+      }),
+
+      prisma.membership.count({
+        where: {
+          organizationId: orgId,
+        },
+      }),
+
+      prisma.organizationInvitation.count({
+        where: {
+          organizationId: orgId,
+          status: "PENDING",
+          expiresAt: {
+            gt: new Date(),
+          },
+        },
+      }),
+
+      prisma.project.findMany({
+        where: {
+          organizationId: orgId,
+        },
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          _count: {
+            select: {
+              tasks: true,
+            },
+          },
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+      }),
+    ]);
+
+    if (!subscription) {
+      return NextResponse.json(
+        {
+          error: "Organization subscription not found.",
+        },
+        { status: 409 }
+      );
+    }
+
+    const limits = getPlanLimits(subscription.plan);
+
+    // Project usage is organization-wide.
+    const currentProjects = projects.length;
+
+    const remainingProjects =
+      limits.maxProjects === null
+        ? null
+        : Math.max(
+            0,
+            limits.maxProjects - currentProjects
+          );
+
+    // Pending invitations reserve membership seats.
+    const usedMemberSeats =
+      currentMembers + pendingInvitations;
+
+    const remainingMemberSeats =
+      limits.maxMembers === null
+        ? null
+        : Math.max(
+            0,
+            limits.maxMembers - usedMemberSeats
+          );
+
+    // Task limits apply to each project separately.
+    const projectUsage = projects.map((project) => {
+      const currentTasks = project._count.tasks;
+
+      const remainingTasks =
+        limits.maxTasks === null
+          ? null
+          : Math.max(
+              0,
+              limits.maxTasks - currentTasks
+            );
+
+      return {
+        id: project.id,
+        name: project.name,
+        status: project.status,
+        currentTasks,
+        maxTasks: limits.maxTasks,
+        remainingTasks,
+      };
+    });
+
+    return NextResponse.json({
+      success: true,
+
+      organization: {
+        id: context.organization.id,
+        name: context.organization.name,
+      },
+
+      subscription: {
+        plan: subscription.plan,
+        status: subscription.status,
+        startedAt: subscription.startedAt,
+      },
+
+      usage: {
+        projects: {
+          current: currentProjects,
+          limit: limits.maxProjects,
+          remaining: remainingProjects,
+        },
+
+        members: {
+          current: currentMembers,
+          pendingInvitations,
+          usedSeats: usedMemberSeats,
+          limit: limits.maxMembers,
+          remaining: remainingMemberSeats,
+        },
+
+        tasks: {
+          limitPerProject: limits.maxTasks,
+          projects: projectUsage,
+        },
+      },
+    });
+  } catch (error) {
+    if (error instanceof OrganizationAccessError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+        },
+        {
+          status:
+            error.code === "UNAUTHENTICATED"
+              ? 401
+              : 403,
+        }
+      );
+    }
+
+    console.error(
+      "Get organization subscription summary error:",
+      error
+    );
+
+    return NextResponse.json(
+      {
+        error: "Failed to retrieve subscription summary.",
+      },
+      { status: 500 }
+    );
+  }
+}
