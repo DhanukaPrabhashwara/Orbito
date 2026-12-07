@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
 import {
@@ -62,6 +62,38 @@ type Props = {
   currentRole: OrganizationRole;
 };
 
+type PlanDefinition = {
+  plan: SubscriptionPlan;
+  maxProjects: number | null;
+  maxMembers: number | null;
+  maxTasks: number | null;
+  description: string;
+};
+
+const plans: PlanDefinition[] = [
+  {
+    plan: "FREE",
+    maxProjects: 2,
+    maxMembers: 3,
+    maxTasks: 20,
+    description: "For individuals and small teams.",
+  },
+  {
+    plan: "PRO",
+    maxProjects: 10,
+    maxMembers: 15,
+    maxTasks: 200,
+    description: "For growing teams and larger projects.",
+  },
+  {
+    plan: "BUSINESS",
+    maxProjects: null,
+    maxMembers: null,
+    maxTasks: null,
+    description: "For teams needing unlimited capacity.",
+  },
+];
+
 function formatLimit(limit: number | null) {
   return limit === null ? "Unlimited" : limit.toString();
 }
@@ -84,6 +116,50 @@ function getPercentage(
   return Math.min(100, (used / limit) * 100);
 }
 
+function getPlanConflicts(
+  summary: SubscriptionSummary,
+  plan: PlanDefinition
+): string[] {
+  const conflicts: string[] = [];
+  const { usage } = summary;
+
+  if (
+    plan.maxProjects !== null &&
+    usage.projects.current > plan.maxProjects
+  ) {
+    conflicts.push(
+      `${usage.projects.current} projects exceed the ` +
+      `${plan.maxProjects}-project limit.`
+    );
+  }
+
+  if (
+    plan.maxMembers !== null &&
+    usage.members.usedSeats > plan.maxMembers
+  ) {
+    conflicts.push(
+      `${usage.members.usedSeats} occupied or reserved ` +
+      `member seats exceed the ${plan.maxMembers}-seat limit.`
+    );
+  }
+
+  if (plan.maxTasks !== null) {
+    const projectsOverLimit =
+      usage.tasks.projects.filter(
+        (project) => project.currentTasks > plan.maxTasks!
+      );
+
+    for (const project of projectsOverLimit) {
+      conflicts.push(
+        `"${project.name}" has ${project.currentTasks} tasks; ` +
+        `the limit is ${plan.maxTasks} per project.`
+      );
+    }
+  }
+
+  return conflicts;
+}
+
 function UsageCard({
   title,
   current,
@@ -95,7 +171,8 @@ function UsageCard({
   limit: number | null;
   description: string;
 }) {
-  const atLimit = limit !== null && current >= limit;
+  const atLimit =
+    limit !== null && current >= limit;
 
   return (
     <div className="ui-panel p-6">
@@ -107,6 +184,7 @@ function UsageCard({
         <span className="text-3xl font-semibold text-slate-900">
           {current}
         </span>
+
         <span className="pb-1 text-sm text-slate-400">
           / {formatLimit(limit)}
         </span>
@@ -117,12 +195,16 @@ function UsageCard({
         aria-label={`${title} usage`}
         aria-valuemin={0}
         aria-valuemax={limit ?? undefined}
-        aria-valuenow={limit === null ? undefined : current}
+        aria-valuenow={
+          limit === null ? undefined : current
+        }
         className="mt-5 h-2 overflow-hidden rounded-full bg-slate-100"
       >
         <div
           className={`h-full rounded-full transition-all ${
-            atLimit ? "bg-amber-500" : "bg-indigo-600"
+            atLimit
+              ? "bg-amber-500"
+              : "bg-indigo-600"
           }`}
           style={{
             width: `${getPercentage(current, limit)}%`,
@@ -147,6 +229,38 @@ export default function SubscriptionClient({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const [changingPlan, setChangingPlan] =
+    useState<SubscriptionPlan | null>(null);
+
+  const [planError, setPlanError] = useState("");
+  const [planSuccess, setPlanSuccess] = useState("");
+
+  const canManagePlan = currentRole === "OWNER";
+
+  const loadSubscription = useCallback(
+    async (signal?: AbortSignal) => {
+      const response = await fetch(
+        `/api/organizations/${organizationId}/subscription`,
+        {
+          credentials: "same-origin",
+          cache: "no-store",
+          signal,
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "Failed to load subscription."
+        );
+      }
+
+      return data as SubscriptionSummary;
+    },
+    [organizationId]
+  );
+
   useEffect(() => {
     const controller = new AbortController();
 
@@ -155,26 +269,15 @@ export default function SubscriptionClient({
         setLoading(true);
         setError("");
         setSummary(null);
+        setPlanError("");
+        setPlanSuccess("");
 
-        const response = await fetch(
-          `/api/organizations/${organizationId}/subscription`,
-          {
-            credentials: "same-origin",
-            cache: "no-store",
-            signal: controller.signal,
-          }
+        const latest = await loadSubscription(
+          controller.signal
         );
 
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            data.error || "Failed to load subscription."
-          );
-        }
-
         if (!controller.signal.aborted) {
-          setSummary(data as SubscriptionSummary);
+          setSummary(latest);
         }
       } catch (err) {
         if (
@@ -201,7 +304,100 @@ export default function SubscriptionClient({
     fetchSubscription();
 
     return () => controller.abort();
-  }, [organizationId]);
+  }, [loadSubscription]);
+
+  async function handleChangePlan(
+    targetPlan: SubscriptionPlan
+  ) {
+    if (
+      !summary ||
+      !canManagePlan ||
+      changingPlan !== null ||
+      summary.subscription.status !== "ACTIVE" ||
+      summary.subscription.plan === targetPlan
+    ) {
+      return;
+    }
+
+    const targetDefinition = plans.find(
+      (item) => item.plan === targetPlan
+    );
+
+    if (!targetDefinition) return;
+
+    const conflicts = getPlanConflicts(
+      summary,
+      targetDefinition
+    );
+
+    if (conflicts.length > 0) {
+      setPlanError(
+        `Cannot switch to ${targetPlan}: ${conflicts.join(" ")}`
+      );
+      setPlanSuccess("");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Change your organization's simulated subscription ` +
+      `from ${summary.subscription.plan} to ${targetPlan}? ` +
+      `No payment will be processed.`
+    );
+
+    if (!confirmed) return;
+
+    setChangingPlan(targetPlan);
+    setPlanError("");
+    setPlanSuccess("");
+
+    try {
+      const response = await fetch(
+        `/api/organizations/${organizationId}/subscription/plan`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            plan: targetPlan,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "Failed to change subscription plan."
+        );
+      }
+
+      // Reload authoritative usage and limits from the API.
+      const latest = await loadSubscription();
+
+      setSummary(latest);
+      setPlanSuccess(
+        `Subscription changed to ${latest.subscription.plan} successfully.`
+      );
+    } catch (err) {
+      setPlanError(
+        err instanceof Error
+          ? err.message
+          : "Unable to update subscription."
+      );
+
+      // Refresh the display even if the update succeeded
+      // but the subsequent summary request failed.
+      try {
+        setSummary(await loadSubscription());
+      } catch {
+        // Keep the last successfully loaded summary.
+      }
+    } finally {
+      setChangingPlan(null);
+    }
+  }
 
   if (loading) {
     return (
@@ -248,10 +444,10 @@ export default function SubscriptionClient({
       <PageHeader
         eyebrow="Workspace subscription"
         title="Subscription"
-        description={`Manage visibility into the subscription and resource usage for ${organization.name}.`}
+        description={`View your plan and resource usage for ${organization.name}.`}
       />
 
-      {/* Current plan */}
+      {/* Current subscription */}
       <section className="ui-panel overflow-hidden">
         <div className="flex flex-col justify-between gap-5 p-6 sm:flex-row sm:items-start">
           <div>
@@ -267,7 +463,8 @@ export default function SubscriptionClient({
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
-              Subscription started {formatDate(subscription.startedAt)}
+              Subscription started{" "}
+              {formatDate(subscription.startedAt)}
             </p>
           </div>
 
@@ -280,7 +477,9 @@ export default function SubscriptionClient({
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                active ? "bg-emerald-500" : "bg-amber-500"
+                active
+                  ? "bg-emerald-500"
+                  : "bg-amber-500"
               }`}
             />
             {active ? "Active" : "Canceled"}
@@ -289,8 +488,8 @@ export default function SubscriptionClient({
 
         <div className="border-t border-slate-100 bg-slate-50/70 px-6 py-4">
           <p className="text-xs leading-5 text-slate-500">
-            Subscription information is currently read-only.
-            Plan changes and billing will be introduced separately.
+            This is a simulated subscription system.
+            Changing plans does not involve real payments.
           </p>
         </div>
       </section>
@@ -303,12 +502,154 @@ export default function SubscriptionClient({
         </Notice>
       )}
 
+      {/* Subscription plan selection */}
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">
+            Available plans
+          </h2>
+
+          <p className="mt-1 text-sm text-slate-500">
+            Compare subscription limits and select the
+            plan that fits your organization.
+          </p>
+        </div>
+
+        {planError && (
+          <Notice error>{planError}</Notice>
+        )}
+
+        {planSuccess && (
+          <Notice>{planSuccess}</Notice>
+        )}
+
+        <div className="grid gap-4 lg:grid-cols-3">
+          {plans.map((plan) => {
+            const isCurrent =
+              subscription.plan === plan.plan;
+
+            const conflicts = getPlanConflicts(
+              summary,
+              plan
+            );
+
+            const incompatible =
+              conflicts.length > 0;
+
+            const disabled =
+              !canManagePlan ||
+              !active ||
+              isCurrent ||
+              changingPlan !== null ||
+              incompatible;
+
+            return (
+              <div
+                key={plan.plan}
+                className={`ui-panel flex flex-col p-6 ${
+                  isCurrent
+                    ? "border-indigo-300 ring-1 ring-indigo-200"
+                    : ""
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-xl font-semibold text-slate-900">
+                    {plan.plan}
+                  </h3>
+
+                  {isCurrent && (
+                    <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">
+                      Current
+                    </span>
+                  )}
+                </div>
+
+                <p className="mt-3 min-h-10 text-sm leading-5 text-slate-500">
+                  {plan.description}
+                </p>
+
+                <div className="mt-5 space-y-3 border-t border-slate-100 pt-5">
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="text-slate-500">
+                      Projects
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {formatLimit(plan.maxProjects)}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="text-slate-500">
+                      Member seats
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {formatLimit(plan.maxMembers)}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="text-slate-500">
+                      Tasks / project
+                    </span>
+                    <span className="font-medium text-slate-800">
+                      {formatLimit(plan.maxTasks)}
+                    </span>
+                  </div>
+                </div>
+
+                {incompatible && !isCurrent && (
+                  <p className="mt-4 text-xs leading-5 text-amber-700">
+                    Your current resource usage exceeds
+                    this plan's limits.
+                  </p>
+                )}
+
+                <div className="mt-auto pt-6">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleChangePlan(plan.plan)
+                    }
+                    disabled={disabled}
+                    className={`w-full rounded-lg px-4 py-2.5 text-sm font-semibold transition ${
+                      isCurrent
+                        ? "bg-indigo-50 text-indigo-700"
+                        : "bg-[#202054] text-white hover:bg-[#29296b]"
+                    } disabled:cursor-not-allowed disabled:opacity-50`}
+                  >
+                    {isCurrent
+                      ? "Current plan"
+                      : changingPlan === plan.plan
+                        ? "Changing plan..."
+                        : incompatible
+                          ? "Limit exceeded"
+                          : !canManagePlan
+                            ? "Owner only"
+                            : !active
+                              ? "Subscription inactive"
+                              : `Select ${plan.plan}`}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {!canManagePlan && (
+          <p className="text-xs text-slate-500">
+            Only the organization owner can change
+            its subscription plan.
+          </p>
+        )}
+      </section>
+
       {/* Resource usage */}
       <section>
         <div className="mb-4">
           <h2 className="text-base font-semibold text-slate-900">
             Resource usage
           </h2>
+
           <p className="mt-1 text-sm text-slate-500">
             See how much of your plan's capacity is in use.
           </p>
@@ -351,6 +692,7 @@ export default function SubscriptionClient({
             <h2 className="text-base font-semibold text-slate-900">
               Task capacity
             </h2>
+
             <p className="mt-1 text-sm text-slate-500">
               Task limits apply separately to each project.
             </p>
@@ -368,9 +710,10 @@ export default function SubscriptionClient({
             <p className="text-sm font-medium text-slate-700">
               No projects yet
             </p>
+
             <p className="mt-1 text-xs text-slate-500">
-              Project task usage will appear here once a
-              project is created.
+              Project task usage will appear here once
+              a project is created.
             </p>
 
             {currentRole !== "EMPLOYEE" && (
@@ -418,7 +761,9 @@ export default function SubscriptionClient({
                     role="progressbar"
                     aria-label={`${project.name} task usage`}
                     aria-valuemin={0}
-                    aria-valuemax={project.maxTasks ?? undefined}
+                    aria-valuemax={
+                      project.maxTasks ?? undefined
+                    }
                     aria-valuenow={
                       project.maxTasks === null
                         ? undefined
@@ -428,7 +773,9 @@ export default function SubscriptionClient({
                   >
                     <div
                       className={`h-full rounded-full ${
-                        atLimit ? "bg-amber-500" : "bg-indigo-600"
+                        atLimit
+                          ? "bg-amber-500"
+                          : "bg-indigo-600"
                       }`}
                       style={{
                         width: `${getPercentage(
