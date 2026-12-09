@@ -63,6 +63,11 @@ enum SubscriptionStatus {
   CANCELED
 }
 
+enum SubscriptionAuditAction {
+  PLAN_CHANGED
+  STATUS_CHANGED
+}
+
 model User {
   id            String       @id @default(cuid())
   name          String
@@ -80,6 +85,8 @@ model User {
   sentInvitations OrganizationInvitation[] @relation("InvitationSender")
   createdProjects Project[]                @relation("ProjectCreator")
   createdTasks    Task[]                   @relation("TaskCreator")
+
+  subscriptionAuditLogs SubscriptionAuditLog[] @relation("SubscriptionAuditActor")
 }
 
 model Session {
@@ -123,7 +130,7 @@ model Verification {
   value      String   @db.Text
   expiresAt  DateTime
   createdAt  DateTime @default(now())
-  updatedAt  DateTime
+  updatedAt  DateTime @updatedAt
 
   @@index([identifier])
 }
@@ -140,7 +147,8 @@ model Organization {
   invitations OrganizationInvitation[]
   projects    Project[]
 
-  subscription OrganizationSubscription?
+  subscription          OrganizationSubscription?
+  subscriptionAuditLogs SubscriptionAuditLog[]
 }
 
 model Membership {
@@ -259,4 +267,24 @@ model OrganizationSubscription {
   updatedAt DateTime @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model SubscriptionAuditLog {
+  id             String                  @id @default(cuid())
+  organizationId String
+  actorUserId    String?
+  action         SubscriptionAuditAction
+
+  previousPlan   SubscriptionPlan
+  newPlan        SubscriptionPlan
+  previousStatus SubscriptionStatus
+  newStatus      SubscriptionStatus
+
+  createdAt DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("SubscriptionAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([actorUserId])
 }
