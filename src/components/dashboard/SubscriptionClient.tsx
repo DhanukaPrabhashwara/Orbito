@@ -1,8 +1,8 @@
-
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import SubscriptionHistory from "@/components/dashboard/SubscriptionHistory";
 
 import {
     Icon,
@@ -957,6 +957,14 @@ export default function SubscriptionClient({
                     </div>
                 )}
             </section>
+
+            {/* Subscription audit history — OWNER only */}
+            {canManagePlan && (
+                <SubscriptionHistory
+                    key={organizationId}
+                    organizationId={organizationId}
+                />
+            )}
 
             <div className="flex items-center gap-2 text-xs text-slate-500">
                 <Icon name="lock" className="h-4 w-4" />
