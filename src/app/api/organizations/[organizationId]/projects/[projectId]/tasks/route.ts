@@ -323,12 +323,35 @@ export async function POST(
       }
     }
 
+
     // Enforce subscription limits and create the task
     // in the same database transaction.
     const result = await prisma.$transaction(
       async (tx) => {
-        // Lock this project row to serialize task creation
-        // requests for the same project.
+        // Step 1: Lock the organization first.
+        // Subscription cancellation, plan changes,
+        // and project/invitation creation use this lock.
+        //
+        // This prevents task creation from checking
+        // a subscription that is being changed concurrently.
+        const lockedOrganizations = await tx.$queryRaw<
+          { id: string }[]
+        >`
+          SELECT "id"
+          FROM "Organization"
+          WHERE "id" = ${context.organization.id}
+          FOR UPDATE
+        `;
+
+        if (lockedOrganizations.length === 0) {
+          return {
+            type: "PROJECT_NOT_FOUND" as const,
+          };
+        }
+
+        // Step 2: Lock the project.
+        // Keep the existing per-project serialization
+        // so concurrent task requests respect task limits.
         const lockedProjects = await tx.$queryRaw<
           { id: string }[]
         >`
