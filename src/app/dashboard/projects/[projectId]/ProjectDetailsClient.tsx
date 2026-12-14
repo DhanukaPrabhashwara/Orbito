@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Icon, PageHeader } from "@/components/ui";
 import EditTaskForm from "@/components/tasks/EditTaskForm";
 import EmployeeTaskStatus from "@/components/tasks/EmployeeTaskStatus";
+import ProjectAnalytics from "@/components/dashboard/ProjectAnalytics";
 
 type ProjectStatus =
     | "PLANNING"
@@ -1206,6 +1207,15 @@ export default function ProjectDetailsClient({
                     </div>
                 )}
             </section>
+
+            {/* Project-level analytics */}
+            <ProjectAnalytics
+                organizationId={organizationId}
+                projectId={projectId}
+                refreshKey={tasks
+                    .map((task) => `${task.id}:${task.status}:${task.assignedTo?.id ?? ""}`)
+                    .join("|")}
+            />
 
             <section className="ui-panel p-6">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
