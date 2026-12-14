@@ -157,6 +157,42 @@ export default function AnalyticsClient({
         )
     );
 
+    const projectStatuses = [
+        {
+            key: "PLANNING",
+            label: "Planning",
+            color: "bg-slate-400",
+        },
+        {
+            key: "ACTIVE",
+            label: "Active",
+            color: "bg-blue-500",
+        },
+        {
+            key: "ON_HOLD",
+            label: "On Hold",
+            color: "bg-amber-500",
+        },
+        {
+            key: "COMPLETED",
+            label: "Completed",
+            color: "bg-emerald-500",
+        },
+        {
+            key: "ARCHIVED",
+            label: "Archived",
+            color: "bg-violet-500",
+        },
+    ];
+
+    const maxProjectCount = Math.max(
+        1,
+        ...projectStatuses.map(
+            (status) =>
+                analytics.projects.byStatus[status.key] ?? 0
+        )
+    );
+
     const cards = [
         {
             title: "Total Projects",
@@ -269,6 +305,77 @@ export default function AnalyticsClient({
                                         <div
                                             className={`h-full rounded-full transition-all duration-500 ${status.color}`}
                                             style={{ width: `${width}%` }}
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </section>
+
+            {/* Project status distribution */}
+            <section className="ui-panel p-6">
+                <div className="mb-6">
+                    <h2 className="text-base font-semibold text-slate-900">
+                        Project Status Distribution
+                    </h2>
+
+                    <p className="mt-1 text-sm text-slate-500">
+                        Overview of projects across different lifecycle stages.
+                    </p>
+                </div>
+
+                {analytics.projects.total === 0 ? (
+                    <div className="rounded-xl bg-slate-50 px-4 py-10 text-center">
+                        <p className="text-sm font-medium text-slate-700">
+                            No projects available
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                            Project statistics will appear when projects are created.
+                        </p>
+                    </div>
+                ) : (
+                    <div className="space-y-6">
+                        {projectStatuses.map((status) => {
+                            const count =
+                                analytics.projects.byStatus[status.key] ?? 0;
+
+                            const width =
+                                (count / maxProjectCount) * 100;
+
+                            return (
+                                <div key={status.key}>
+                                    <div className="mb-2 flex items-center justify-between gap-4">
+                                        <div className="flex items-center gap-2">
+                                            <span
+                                                className={`h-2.5 w-2.5 rounded-full ${status.color}`}
+                                            />
+
+                                            <span className="text-sm font-medium text-slate-700">
+                                                {status.label}
+                                            </span>
+                                        </div>
+
+                                        <span className="text-sm font-semibold text-slate-900">
+                                            {count}
+                                        </span>
+                                    </div>
+
+                                    <div
+                                        role="progressbar"
+                                        aria-label={`${status.label} projects`}
+                                        aria-valuemin={0}
+                                        aria-valuemax={maxProjectCount}
+                                        aria-valuenow={count}
+                                        className="h-3 overflow-hidden rounded-full bg-slate-100"
+                                    >
+                                        <div
+                                            className={`h-full rounded-full transition-all duration-500 ${status.color}`}
+                                            style={{
+                                                width: `${width}%`,
+                                            }}
                                         />
                                     </div>
                                 </div>
