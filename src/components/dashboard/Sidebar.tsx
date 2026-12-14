@@ -15,37 +15,42 @@ const navigation: {
   href: string;
   icon: IconName;
 }[] = [
-  {
-    label: "Overview",
-    href: "/dashboard",
-    icon: "overview",
-  },
-  {
-    label: "Projects",
-    href: "/dashboard/projects",
-    icon: "folder",
-  },
-  {
-    label: "Members",
-    href: "/dashboard/members",
-    icon: "members",
-  },
-  {
-    label: "Invitations",
-    href: "/dashboard/invitations",
-    icon: "mail",
-  },
-  {
-    label: "Subscription",
-    href: "/dashboard/subscription",
-    icon: "check",
-  },
-  {
-    label: "Settings",
-    href: "/dashboard/settings",
-    icon: "settings",
-  },
-];
+    {
+      label: "Overview",
+      href: "/dashboard",
+      icon: "overview",
+    },
+    {
+      label: "Projects",
+      href: "/dashboard/projects",
+      icon: "folder",
+    },
+    {
+      label: "Analytics",
+      href: "/dashboard/analytics",
+      icon: "analytics",
+    },
+    {
+      label: "Members",
+      href: "/dashboard/members",
+      icon: "members",
+    },
+    {
+      label: "Invitations",
+      href: "/dashboard/invitations",
+      icon: "mail",
+    },
+    {
+      label: "Subscription",
+      href: "/dashboard/subscription",
+      icon: "check",
+    },
+    {
+      label: "Settings",
+      href: "/dashboard/settings",
+      icon: "settings",
+    },
+  ];
 
 export default function Sidebar({
   organizationName,
@@ -85,8 +90,7 @@ export default function Sidebar({
 
       <nav
         aria-label="Workspace navigation"
-        className="grid grid-cols-3 gap-1 px-3 pb-3 sm:grid-cols-6 lg:mt-8 lg:flex lg:flex-1 lg:flex-col lg:px-4"
-      >
+        className="grid grid-cols-3 gap-1 px-3 pb-3 sm:grid-cols-4 lg:mt-8 lg:flex lg:flex-1 lg:flex-col lg:px-4"      >
         <p className="mb-3 hidden px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400 lg:block">
           Workspace
         </p>
@@ -102,11 +106,10 @@ export default function Sidebar({
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
-              className={`flex flex-col items-center gap-2 rounded-lg px-2 py-2.5 text-[11px] font-medium transition-colors sm:text-xs lg:flex-row lg:gap-3 lg:px-3 lg:text-sm ${
-                active
-                  ? "bg-indigo-50 text-indigo-700"
-                  : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
-              }`}
+              className={`flex flex-col items-center gap-2 rounded-lg px-2 py-2.5 text-[11px] font-medium transition-colors sm:text-xs lg:flex-row lg:gap-3 lg:px-3 lg:text-sm ${active
+                ? "bg-indigo-50 text-indigo-700"
+                : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
+                }`}
             >
               <Icon
                 name={item.icon}
