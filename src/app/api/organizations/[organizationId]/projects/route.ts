@@ -1,4 +1,5 @@
 import { getPlanLimits } from "@/lib/subscriptions/plans";
+import { checkSubscriptionValidity } from "@/lib/subscriptions/validity";
 import { NextResponse } from "next/server";
 import {
     requireOrganizationPermission,
@@ -180,10 +181,21 @@ export async function POST(
                     statusCode: 409,
                 };
             }
+            
+            // Validate status and expiration before creating a project.
+            const validity = checkSubscriptionValidity(subscription);
 
-            if (subscription.status !== "ACTIVE") {
+            if (!validity.canUseResources) {
+                const error =
+                    validity.reason === "EXPIRED"
+                        ? "Your organization's subscription has expired. Renew it to create projects."
+                        : validity.reason === "MISSING_PERIOD" ||
+                            validity.reason === "INVALID_PERIOD"
+                          ? "Your subscription period is not configured correctly. Please contact the organization owner."
+                          : "Your organization's subscription is not active.";
+
                 return {
-                    error: "Your organization's subscription is not active.",
+                    error,
                     statusCode: 403,
                 };
             }

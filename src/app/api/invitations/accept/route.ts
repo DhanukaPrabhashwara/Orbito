@@ -1,4 +1,5 @@
 import { getPlanLimits } from "@/lib/subscriptions/plans";
+import { checkSubscriptionValidity } from "@/lib/subscriptions/validity";
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { createHash } from "node:crypto";
@@ -144,9 +145,16 @@ export async function POST(request: Request) {
       if (!subscription) {
         return { type: "SUBSCRIPTION_NOT_FOUND" as const };
       }
+    
+      // Validate subscription status and expiration
+      // before allowing membership creation.
+      const validity = checkSubscriptionValidity(subscription);
 
-      if (subscription.status !== "ACTIVE") {
-        return { type: "SUBSCRIPTION_INACTIVE" as const };
+      if (!validity.canUseResources) {
+        return {
+          type: "SUBSCRIPTION_INACTIVE" as const,
+          reason: validity.reason,
+        };
       }
 
       // Check the member limit for the current plan.
@@ -259,15 +267,24 @@ export async function POST(request: Request) {
           },
           { status: 409 }
         );
+      
+      case "SUBSCRIPTION_INACTIVE": {
+        const message =
+          result.reason === "EXPIRED"
+            ? "This organization's subscription has expired. Ask the owner to renew it before accepting the invitation."
+            : result.reason === "MISSING_PERIOD" ||
+                result.reason === "INVALID_PERIOD"
+              ? "This organization's subscription period is not configured correctly. Please contact the owner."
+              : "This organization's subscription is not active.";
 
-      case "SUBSCRIPTION_INACTIVE":
         return NextResponse.json(
           {
             success: false,
-            message: "This organization's subscription is not active.",
+            message,
           },
           { status: 403 }
         );
+      }
 
       case "MEMBER_LIMIT_REACHED":
         return NextResponse.json(

@@ -149,6 +149,30 @@ export async function PATCH(
                     };
                 }
 
+                // Reactivating a paid subscription must not
+                // bypass an expired or invalid billing period.
+                if (
+                    targetStatus === "ACTIVE" &&
+                    subscription.plan !== "FREE"
+                ) {
+                    const start = subscription.currentPeriodStart;
+                    const end = subscription.currentPeriodEnd;
+                    const now = new Date();
+
+                    if (
+                        !start ||
+                        !end ||
+                        !Number.isFinite(start.getTime()) ||
+                        !Number.isFinite(end.getTime()) ||
+                        end <= start ||
+                        start > now ||
+                        end <= now
+                    ) {
+                        return {
+                            type: "RENEWAL_REQUIRED" as const,
+                        };
+                    }
+                }
 
                 // Update the subscription status.
                 // Preserve the existing plan and organization data.
@@ -187,6 +211,16 @@ export async function PATCH(
         );
 
         switch (result.type) {
+
+            case "RENEWAL_REQUIRED":
+                return NextResponse.json(
+                    {
+                        error:
+                            "The paid subscription period is expired or invalid. Renew the subscription instead of reactivating it.",
+                    },
+                    { status: 409 }
+                );
+
             case "NOT_FOUND":
                 return NextResponse.json(
                     { error: "Organization not found." },

@@ -8,6 +8,8 @@ import {
 
 import { prisma } from "@/lib/prisma";
 import { getPlanLimits } from "@/lib/subscriptions/plans";
+import { checkSubscriptionValidity } from "@/lib/subscriptions/validity";
+import { syncExpiredSubscription } from "@/lib/subscriptions/sync-expiration";
 
 type RouteContext = {
   params: Promise<{
@@ -32,19 +34,28 @@ export async function GET(
 
     const orgId = context.organization.id;
 
-    // Fetch subscription and resource usage.
+    // Synchronize expired paid subscriptions before
+    // returning the current subscription summary.
+    //
+    // The helper acquires the organization row lock
+    // and atomically records an EXPIRED audit event.
+    const subscription = await syncExpiredSubscription(orgId);
+
+    if (!subscription) {
+      return NextResponse.json(
+        {
+          error: "Organization subscription not found.",
+        },
+        { status: 409 }
+      );
+    }
+
+    // Fetch resource usage after synchronization.
     const [
-      subscription,
       currentMembers,
       pendingInvitations,
       projects,
     ] = await Promise.all([
-      prisma.organizationSubscription.findUnique({
-        where: {
-          organizationId: orgId,
-        },
-      }),
-
       prisma.membership.count({
         where: {
           organizationId: orgId,
@@ -81,16 +92,12 @@ export async function GET(
       }),
     ]);
 
-    if (!subscription) {
-      return NextResponse.json(
-        {
-          error: "Organization subscription not found.",
-        },
-        { status: 409 }
-      );
-    }
-
     const limits = getPlanLimits(subscription.plan);
+
+    // Determine whether the subscription is currently valid.
+    // This also detects expired paid plans whose database
+    // status has not yet been synchronized.
+    const validity = checkSubscriptionValidity(subscription);
 
     // Project usage is organization-wide.
     const currentProjects = projects.length;
@@ -147,8 +154,24 @@ export async function GET(
 
       subscription: {
         plan: subscription.plan,
-        status: subscription.status,
+
+        // Report the effective status, including expiration.
+        status: validity.effectiveStatus,
+
+        // Preserve the stored status for lifecycle diagnostics.
+        storedStatus: subscription.status,
+
         startedAt: subscription.startedAt,
+
+        // FREE subscriptions do not require period dates.
+        currentPeriodStart: subscription.currentPeriodStart,
+        currentPeriodEnd: subscription.currentPeriodEnd,
+
+        // Whether subscription-dependent operations are allowed.
+        canUseResources: validity.canUseResources,
+
+        // Explains why a subscription cannot use resources.
+        validityReason: validity.reason,
       },
 
       usage: {

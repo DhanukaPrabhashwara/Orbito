@@ -3,9 +3,19 @@
 
 import { useEffect, useState } from "react";
 
-type AuditAction = "PLAN_CHANGED" | "STATUS_CHANGED";
+
+type AuditAction =
+  | "PLAN_CHANGED"
+  | "STATUS_CHANGED"
+  | "EXPIRED"
+  | "RENEWED";
+
 type SubscriptionPlan = "FREE" | "PRO" | "BUSINESS";
-type SubscriptionStatus = "ACTIVE" | "CANCELED";
+
+type SubscriptionStatus =
+  | "ACTIVE"
+  | "CANCELED"
+  | "EXPIRED";
 
 type AuditRecord = {
   id: string;
@@ -52,10 +62,20 @@ function formatEventDate(value: string) {
 }
 
 function getEventTitle(record: AuditRecord) {
+  if (record.action === "EXPIRED") {
+    return "Subscription expired";
+  }
+
+  if (record.action === "RENEWED") {
+    return "Subscription renewed";
+  }
+
   if (record.action === "STATUS_CHANGED") {
     return record.newStatus === "ACTIVE"
       ? "Subscription reactivated"
-      : "Subscription canceled";
+      : record.newStatus === "CANCELED"
+        ? "Subscription canceled"
+        : "Subscription status changed";
   }
 
   const ranking: Record<SubscriptionPlan, number> = {
@@ -70,6 +90,14 @@ function getEventTitle(record: AuditRecord) {
 }
 
 function getEventDescription(record: AuditRecord) {
+  if (record.action === "EXPIRED") {
+    return `${record.previousStatus} → ${record.newStatus}`;
+  }
+
+  if (record.action === "RENEWED") {
+    return `${record.newPlan} plan · New 30-day period`;
+  }
+
   if (record.action === "STATUS_CHANGED") {
     return `${record.previousStatus} → ${record.newStatus}`;
   }
@@ -201,9 +229,14 @@ export default function SubscriptionHistory({
                     </h3>
 
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+
                       {record.action === "PLAN_CHANGED"
                         ? "Plan"
-                        : "Status"}
+                        : record.action === "STATUS_CHANGED"
+                          ? "Status"
+                          : record.action === "EXPIRED"
+                            ? "Expiration"
+                            : "Renewal"}
                     </span>
                   </div>
 
@@ -214,7 +247,10 @@ export default function SubscriptionHistory({
                   <p className="mt-2 text-xs text-slate-500">
                     Changed by{" "}
                     <span className="font-medium text-slate-700">
-                      {record.actor?.name ?? "Deleted user"}
+                      {record.actor?.name ??
+                        (record.action === "EXPIRED"
+                          ? "System"
+                          : "Deleted user")}
                     </span>
                   </p>
 

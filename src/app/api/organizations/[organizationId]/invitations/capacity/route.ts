@@ -5,6 +5,7 @@ import {
 } from "@/lib/organization/service";
 import { prisma } from "@/lib/prisma";
 import { getPlanLimits } from "@/lib/subscriptions/plans";
+import { checkSubscriptionValidity } from "@/lib/subscriptions/validity";
 
 type RouteContext = {
   params: Promise<{ organizationId: string }>;
@@ -42,6 +43,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
     }
 
     const { maxMembers } = getPlanLimits(subscription.plan);
+    const validity = checkSubscriptionValidity(subscription);
     const usedSeats = currentMembers + pendingInvitations;
     const availableSeats =
       maxMembers === null ? null : Math.max(0, maxMembers - usedSeats);
@@ -50,14 +52,15 @@ export async function GET(_request: Request, { params }: RouteContext) {
       success: true,
       capacity: {
         plan: subscription.plan,
-        status: subscription.status,
+        status: validity.effectiveStatus,
         maxMembers,
         currentMembers,
         pendingInvitations,
         availableSeats,
         canInvite:
-          subscription.status === "ACTIVE" &&
+          validity.canUseResources &&
           (maxMembers === null || usedSeats < maxMembers),
+
       },
     });
   } catch (error) {
