@@ -8,6 +8,7 @@ import {
 
 import { prisma } from "@/lib/prisma";
 import { getPlanLimits } from "@/lib/subscriptions/plans";
+import { checkSubscriptionValidity } from "@/lib/subscriptions/validity";
 
 import type {
     SubscriptionPlan,
@@ -142,10 +143,15 @@ export async function PATCH(
                         type: "SUBSCRIPTION_NOT_FOUND" as const,
                     };
                 }
+                
+                // A paid subscription must have a valid period
+                // before its plan can be changed.
+                const validity = checkSubscriptionValidity(subscription);
 
-                if (subscription.status !== "ACTIVE") {
+                if (!validity.canUseResources) {
                     return {
                         type: "SUBSCRIPTION_INACTIVE" as const,
+                        reason: validity.reason,
                     };
                 }
 
@@ -259,10 +265,21 @@ export async function PATCH(
                         };
                     }
                 }
+               
+                // Calculate the new subscription period.
+                // A new paid subscription receives 30 days.
+                // Switching between paid plans preserves the period.
+                const periodStart = new Date();
+                const periodEnd = new Date(
+                    periodStart.getTime() +
+                    30 * 24 * 60 * 60 * 1000
+                );
 
+                const isMovingToFree = targetPlan === "FREE";
+                const isStartingPaidPlan =
+                    subscription.plan === "FREE" &&
+                    targetPlan !== "FREE";
 
-                // Update the subscription plan.
-                // Preserve its existing ACTIVE status.
                 const updatedSubscription =
                     await tx.organizationSubscription.update({
                         where: {
@@ -270,6 +287,18 @@ export async function PATCH(
                         },
                         data: {
                             plan: targetPlan,
+
+                            ...(isMovingToFree
+                                ? {
+                                      currentPeriodStart: null,
+                                      currentPeriodEnd: null,
+                                  }
+                                : isStartingPaidPlan
+                                  ? {
+                                        currentPeriodStart: periodStart,
+                                        currentPeriodEnd: periodEnd,
+                                    }
+                                  : {}),
                         },
                     });
 
@@ -320,15 +349,21 @@ export async function PATCH(
                     },
                     { status: 409 }
                 );
+            
+            case "SUBSCRIPTION_INACTIVE": {
+                const error =
+                    result.reason === "EXPIRED"
+                        ? "Your subscription has expired. Renew it before changing plans."
+                        : result.reason === "MISSING_PERIOD" ||
+                            result.reason === "INVALID_PERIOD"
+                          ? "Your subscription period is not configured correctly. Please contact support."
+                          : "The subscription must be active to change plans.";
 
-            case "SUBSCRIPTION_INACTIVE":
                 return NextResponse.json(
-                    {
-                        error:
-                            "The subscription must be active to change plans.",
-                    },
+                    { error },
                     { status: 403 }
                 );
+            }
 
             case "LIMIT_EXCEEDED":
                 return NextResponse.json(

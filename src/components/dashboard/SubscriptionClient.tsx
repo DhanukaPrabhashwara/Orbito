@@ -12,7 +12,7 @@ import {
 } from "@/components/ui";
 
 type SubscriptionPlan = "FREE" | "PRO" | "BUSINESS";
-type SubscriptionStatus = "ACTIVE" | "CANCELED";
+type SubscriptionStatus = "ACTIVE" | "CANCELED" | "EXPIRED";
 type OrganizationRole = "OWNER" | "MANAGER" | "EMPLOYEE";
 
 type ResourceUsage = {
@@ -36,11 +36,23 @@ type SubscriptionSummary = {
         id: string;
         name: string;
     };
+
     subscription: {
         plan: SubscriptionPlan;
         status: SubscriptionStatus;
+        storedStatus: SubscriptionStatus;
         startedAt: string;
+        currentPeriodStart: string | null;
+        currentPeriodEnd: string | null;
+        canUseResources: boolean;
+        validityReason:
+        | "CANCELED"
+        | "EXPIRED"
+        | "MISSING_PERIOD"
+        | "INVALID_PERIOD"
+        | null;
     };
+
     usage: {
         projects: ResourceUsage;
         members: {
@@ -241,6 +253,10 @@ export default function SubscriptionClient({
     const [statusError, setStatusError] = useState("");
     const [statusSuccess, setStatusSuccess] = useState("");
 
+    const [renewing, setRenewing] = useState(false);
+    const [renewalError, setRenewalError] = useState("");
+    const [renewalSuccess, setRenewalSuccess] = useState("");
+    const [historyVersion, setHistoryVersion] = useState(0);
 
     const canManagePlan = currentRole === "OWNER";
 
@@ -493,6 +509,73 @@ export default function SubscriptionClient({
         }
     }
 
+    async function handleRenewSubscription() {
+        if (
+            !summary ||
+            !canManagePlan ||
+            summary.subscription.plan === "FREE" ||
+            renewing ||
+            changingStatus ||
+            changingPlan !== null
+        ) {
+            return;
+        }
+
+        const confirmed = window.confirm(
+            `Renew the ${summary.subscription.plan} subscription ` +
+            `for "${summary.organization.name}" for another 30 days?\n\n` +
+            "This is a simulated renewal. No payment will be processed."
+        );
+
+        if (!confirmed) return;
+
+        setRenewing(true);
+        setRenewalError("");
+        setRenewalSuccess("");
+
+        try {
+            const response = await fetch(
+                `/api/organizations/${organizationId}/subscription/renew`,
+                {
+                    method: "POST",
+                    credentials: "same-origin",
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    data.error || "Failed to renew subscription."
+                );
+            }
+
+            const latest = await loadSubscription();
+
+            setSummary(latest);
+            setRenewalSuccess(
+                "Subscription renewed successfully for another 30 days."
+            );
+
+            // Refresh the existing audit history component.
+            setHistoryVersion((current) => current + 1);
+        } catch (err) {
+            setRenewalError(
+                err instanceof Error
+                    ? err.message
+                    : "Unable to renew subscription."
+            );
+
+            try {
+                setSummary(await loadSubscription());
+            } catch {
+                // Preserve the last successfully loaded summary.
+            }
+        } finally {
+            setRenewing(false);
+        }
+    }
+
     if (loading) {
         return (
             <div className="space-y-6">
@@ -528,6 +611,44 @@ export default function SubscriptionClient({
     const { subscription, usage, organization } = summary;
 
     const active = subscription.status === "ACTIVE";
+
+    const isPaidPlan = subscription.plan !== "FREE";
+
+    const periodStart = subscription.currentPeriodStart;
+    const periodEnd = subscription.currentPeriodEnd;
+
+    const periodEndTime = periodEnd
+        ? new Date(periodEnd).getTime()
+        : null;
+
+    const now = Date.now();
+
+    const daysRemaining =
+        periodEndTime !== null && Number.isFinite(periodEndTime)
+            ? Math.max(
+                0,
+                Math.ceil(
+                    (periodEndTime - now) / (24 * 60 * 60 * 1000)
+                )
+            )
+            : null;
+
+    const renewalRequired =
+        isPaidPlan &&
+        !subscription.canUseResources &&
+        (
+            subscription.status === "EXPIRED" ||
+            subscription.validityReason === "MISSING_PERIOD" ||
+            subscription.validityReason === "INVALID_PERIOD" ||
+            (
+                subscription.status === "CANCELED" &&
+                (
+                    periodEndTime === null ||
+                    !Number.isFinite(periodEndTime) ||
+                    periodEndTime <= now
+                )
+            )
+        );
 
     const memberLimitReached =
         usage.members.limit !== null &&
@@ -574,7 +695,11 @@ export default function SubscriptionClient({
                                 : "bg-amber-500"
                                 }`}
                         />
-                        {active ? "Active" : "Canceled"}
+                        {subscription.status === "ACTIVE"
+                            ? "Active"
+                            : subscription.status === "EXPIRED"
+                                ? "Expired"
+                                : "Canceled"}
                     </span>
                 </div>
 
@@ -593,6 +718,115 @@ export default function SubscriptionClient({
                     may be restricted.
                 </Notice>
             )}
+
+            {/* Subscription period and renewal */}
+            <section className="ui-panel p-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                        <h2 className="text-base font-semibold text-slate-900">
+                            Subscription period
+                        </h2>
+
+                        <p className="mt-1 text-sm text-slate-500">
+                            {isPaidPlan
+                                ? "View your simulated subscription period and renewal details."
+                                : "Your FREE subscription does not expire."}
+                        </p>
+                    </div>
+
+                    <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+                        {isPaidPlan ? "30-day period" : "No expiration"}
+                    </span>
+                </div>
+
+                {isPaidPlan && (
+                    <>
+                        <div className="mt-6 grid gap-4 sm:grid-cols-3">
+                            <div className="rounded-xl bg-slate-50 p-4">
+                                <p className="text-xs text-slate-500">
+                                    Period started
+                                </p>
+                                <p className="mt-2 text-sm font-semibold text-slate-900">
+                                    {periodStart
+                                        ? formatDate(periodStart)
+                                        : "Not configured"}
+                                </p>
+                            </div>
+
+                            <div className="rounded-xl bg-slate-50 p-4">
+                                <p className="text-xs text-slate-500">
+                                    Period ends
+                                </p>
+                                <p className="mt-2 text-sm font-semibold text-slate-900">
+                                    {periodEnd
+                                        ? formatDate(periodEnd)
+                                        : "Not configured"}
+                                </p>
+                            </div>
+
+                            <div className="rounded-xl bg-slate-50 p-4">
+                                <p className="text-xs text-slate-500">
+                                    Time remaining
+                                </p>
+                                <p className="mt-2 text-sm font-semibold text-slate-900">
+                                    {subscription.canUseResources &&
+                                        daysRemaining !== null
+                                        ? `${daysRemaining} days`
+                                        : "Unavailable"}
+                                </p>
+                            </div>
+                        </div>
+
+                        {renewalRequired && (
+                            <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                                <p className="text-sm font-semibold text-amber-900">
+                                    Subscription renewal required
+                                </p>
+
+                                <p className="mt-2 text-sm leading-6 text-amber-800">
+                                    Your paid subscription period has ended or
+                                    is invalid. Renew to start a new 30-day
+                                    period and restore subscription-dependent
+                                    operations.
+                                </p>
+
+                                {canManagePlan ? (
+                                    <button
+                                        type="button"
+                                        onClick={handleRenewSubscription}
+                                        disabled={
+                                            renewing ||
+                                            changingStatus ||
+                                            changingPlan !== null
+                                        }
+                                        className="mt-4 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        {renewing
+                                            ? "Renewing subscription..."
+                                            : "Renew subscription"}
+                                    </button>
+                                ) : (
+                                    <p className="mt-3 text-xs font-medium text-amber-900">
+                                        Only the organization owner can renew.
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </>
+                )}
+
+                {renewalError && (
+                    <div className="mt-5">
+                        <Notice error>{renewalError}</Notice>
+                    </div>
+                )}
+
+                {renewalSuccess && (
+                    <div className="mt-5">
+                        <Notice>{renewalSuccess}</Notice>
+                    </div>
+                )}
+            </section>
 
             {/* Subscription lifecycle management */}
             <section className="ui-panel p-6">
@@ -614,7 +848,7 @@ export default function SubscriptionClient({
                         </p>
                     </div>
 
-                    {canManagePlan ? (
+                    {canManagePlan && subscription.status !== "EXPIRED" ? (
                         <button
                             type="button"
                             onClick={() =>
@@ -961,7 +1195,7 @@ export default function SubscriptionClient({
             {/* Subscription audit history — OWNER only */}
             {canManagePlan && (
                 <SubscriptionHistory
-                    key={organizationId}
+                    key={`${organizationId}-${historyVersion}`}
                     organizationId={organizationId}
                 />
             )}

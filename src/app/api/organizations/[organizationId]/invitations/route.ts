@@ -8,6 +8,7 @@ import {
 } from "@/lib/organization/service";
 import { prisma } from "@/lib/prisma";
 import { getPlanLimits } from "@/lib/subscriptions/plans";
+import { checkSubscriptionValidity } from "@/lib/subscriptions/validity";
 
 type RouteContext = {
   params: Promise<{
@@ -204,10 +205,14 @@ export async function POST(
           type: "SUBSCRIPTION_NOT_FOUND" as const,
         };
       }
+      
+      // Verify status and subscription period before inviting.
+      const validity = checkSubscriptionValidity(subscription);
 
-      if (subscription.status !== "ACTIVE") {
+      if (!validity.canUseResources) {
         return {
           type: "SUBSCRIPTION_INACTIVE" as const,
+          reason: validity.reason,
         };
       }
 
@@ -348,16 +353,24 @@ export async function POST(
           },
           { status: 409 }
         );
+     
+      case "SUBSCRIPTION_INACTIVE": {
+        const message =
+          result.reason === "EXPIRED"
+            ? "Your organization's subscription has expired. Renew it to invite members."
+            : result.reason === "MISSING_PERIOD" ||
+                result.reason === "INVALID_PERIOD"
+              ? "Your subscription period is not configured correctly. Please contact the organization owner."
+              : "Your organization's subscription is not active.";
 
-      case "SUBSCRIPTION_INACTIVE":
         return NextResponse.json(
           {
             success: false,
-            message:
-              "Your organization's subscription is not active.",
+            message,
           },
           { status: 403 }
         );
+      }
 
       case "ALREADY_MEMBER":
         return NextResponse.json(
